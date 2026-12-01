@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
 
 @theme {
   --color-navy-950: #050b16;
@@ -16,10 +17,27 @@
   }
 }
 
-/* Subtle tactical grid pattern for the command centre map placeholder */
+/* Subtle tactical grid pattern */
 .bg-tactical-grid {
   background-image:
     linear-gradient(to right, rgba(34, 211, 238, 0.08) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(34, 211, 238, 0.08) 1px, transparent 1px);
   background-size: 32px 32px;
+}
+
+/* Dark command-centre styling for Leaflet tiles & popups */
+.leaflet-container {
+  background: #060d1c;
+  font-family: inherit;
+}
+
+.geores-map-tiles {
+  filter: invert(92%) hue-rotate(180deg) brightness(92%) contrast(90%) saturate(75%);
+}
+
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+  background: #0b152c !important;
+  color: #e2e8f0 !important;
+  border: 1px solid rgba(34, 211, 238, 0.35);
 }

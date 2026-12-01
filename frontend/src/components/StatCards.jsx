@@ -1,6 +1,7 @@
-import { CloudRain, Compass, Thermometer, Waves } from 'lucide-react'
+import { Activity, CloudRain, Compass, Thermometer, Waves } from 'lucide-react'
 
 const ICON_MAP = {
+  'pipeline-runs': Activity,
   'demo-scenarios': Waves,
   'priority-radius': Compass,
   'peak-inundation': CloudRain,
@@ -15,21 +16,26 @@ export default function StatCards({ stats }) {
           id="stats-heading"
           className="text-sm font-semibold tracking-wider text-slate-300 uppercase"
         >
-          Disaster Statistics &amp; Regional Telemetry
+          Disaster Statistics &amp; Pipeline Telemetry
         </h2>
         <span className="rounded-full border border-orange-400/35 bg-orange-500/10 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-orange-300 uppercase">
-          Demonstration Data Only
+          Pipeline + Demo Clearly Labelled
         </span>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {stats.map((stat, idx) => {
           const Icon = ICON_MAP[stat.id] || Waves
+          const isPipelineStat = stat.classification === 'AI_PIPELINE_ASSESSMENT'
           const isOrangeAccent = idx % 2 === 1
           return (
             <div
               key={stat.id}
-              className="rounded-xl border border-cyan-500/20 bg-[#0b152c] p-4 shadow-lg transition-colors hover:border-cyan-400/40"
+              className={`rounded-xl border bg-[#0b152c] p-4 shadow-lg transition-colors ${
+                isPipelineStat
+                  ? 'border-cyan-400/40 hover:border-cyan-300/60'
+                  : 'border-cyan-500/20 hover:border-cyan-400/40'
+              }`}
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -51,7 +57,13 @@ export default function StatCards({ stats }) {
 
               <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5">
                 <span className="text-xs text-slate-400">{stat.detail}</span>
-                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-orange-300">
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                    isPipelineStat
+                      ? 'bg-cyan-500/15 text-cyan-300'
+                      : 'bg-slate-800 text-orange-300'
+                  }`}
+                >
                   {stat.classification}
                 </span>
               </div>

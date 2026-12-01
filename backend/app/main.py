@@ -3,22 +3,33 @@ GeoRes Backend API
 Product: GeoRes — Geospatial Intelligence & Disaster Response
 Regional Context: India -> Tamil Nadu -> Chennai (expandable to other Indian states/cities)
 
-Stage 3 adds pretrained YOLO object detection & OpenCV video frame sampling
-(POST /api/imagery/detect) and serves annotated media via /api/media, while
-preserving Stage 1 endpoints and Stage 2 Gemini AI_IMAGE_INTERPRETATION.
+Stage 4 adds Five-Agent Disaster Intelligence Orchestration (POST /api/pipeline/run),
+persistent pipeline incident storage (GET /api/incidents), and Chennai corridor zones
+(GET /api/zones) while preserving all Stage 1-3 endpoints.
 """
 
+import asyncio
+import csv
 from datetime import datetime, timezone
+import io
+import json
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .agents import (
+    CHENNAI_ZONES,
+    DEFAULT_CHENNAI_ZONE,
+    load_stored_incidents,
+    run_five_agent_pipeline,
+)
 from .gemini_analyzer import (
     MODEL_NAME,
     GeminiConfigError,
@@ -29,6 +40,8 @@ from .image_metadata import extract_image_metadata
 from .yolo_detector import MEDIA_DIR, detect_image, detect_video, get_yolo_status
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = BASE_DIR.parent
+FRONTEND_DIST_DIR = PROJECT_ROOT / "frontend" / "dist"
 UPLOAD_DIR = BASE_DIR / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -52,15 +65,16 @@ ALLOWED_VIDEO_EXTS = {".mp4", ".avi", ".mov"}
 MAX_IMAGE_BYTES = 15 * 1024 * 1024  # 15 MB
 MAX_VIDEO_BYTES = 50 * 1024 * 1024  # 50 MB
 
-# In-memory Stage 2 & Stage 3 status caches (non-fabricated runtime records).
+# In-memory Stage 2, 3, and 4 status caches (non-fabricated runtime records).
 LATEST_ANALYSIS_SUMMARY: dict[str, Any] | None = None
 LATEST_DETECTION_SUMMARY: dict[str, Any] | None = None
+LATEST_PIPELINE_SUMMARY: dict[str, Any] | None = None
 DETECTION_RECORDS: list[dict[str, Any]] = []
 
 app = FastAPI(
     title="GeoRes API",
     description="Geospatial Intelligence & Disaster Response API (India / Tamil Nadu / Chennai)",
-    version="0.3.0",
+    version="0.4.0",
 )
 
 app.add_middleware(
@@ -280,14 +294,15 @@ async def _validate_and_store_image(file: UploadFile) -> tuple[bytes, str, str, 
 
 @app.get("/api/health")
 def health_check():
-    """Health endpoint verifying the FastAPI service, Gemini, and YOLO readiness."""
+    """Health endpoint verifying the FastAPI service, Gemini, YOLO, and 5-agent readiness."""
     return {
         "status": "ok",
         "service": "GeoRes Backend API",
-        "version": "0.3.0",
+        "version": "0.4.0",
         "gemini_configured": is_gemini_configured(),
         "gemini_model": MODEL_NAME,
         "yolo": get_yolo_status(),
+        "pipeline_agents": 5,
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "default_region": {
             "country": "India",
@@ -309,6 +324,157 @@ def list_regions():
     }
 
 
+@app.get("/api/zones")
+def list_chennai_zones():
+    """Return Chennai flood & drainage corridors for Stage 4/5 geospatial context."""
+    return {
+        "default_zone": DEFAULT_CHENNAI_ZONE,
+        "zones": list(CHENNAI_ZONES.values()),
+    }
+
+
+@app.get("/api/incidents")
+def list_incidents():
+    """Return persisted 5-agent pipeline incidents alongside clearly labelled demo scenarios."""
+    pipeline_incidents = load_stored_incidents()
+    return {
+        "pipeline_count": len(pipeline_incidents),
+        "demonstration_count": len(DEMONSTRATION_INCIDENTS),
+        "pipeline_incidents": pipeline_incidents,
+        "demonstration_incidents": DEMONSTRATION_INCIDENTS,
+        "incidents": pipeline_incidents + DEMONSTRATION_INCIDENTS,
+    }
+
+
+@app.get("/api/export/csv")
+def export_incidents_csv():
+    """Export all analyzed 5-agent pipeline incidents as a downloadable CSV file."""
+    pipeline_incidents = load_stored_incidents()
+    output = io.StringIO()
+    fieldnames = [
+        "incident_id",
+        "run_id",
+        "data_classification",
+        "title",
+        "hazard_type",
+        "severity",
+        "priority_score",
+        "triage_tier",
+        "zone_selected",
+        "coordinate_source",
+        "latitude",
+        "longitude",
+        "total_detections",
+        "object_counts",
+        "dispatch_recommendations",
+        "source_file",
+        "source_type",
+        "created_at_utc",
+    ]
+    writer = csv.DictWriter(output, fieldnames=fieldnames)
+    writer.writeheader()
+
+    for inc in pipeline_incidents:
+        coords = inc.get("coordinates") or {}
+        dispatch = inc.get("dispatch_recommendations") or (
+            [inc["top_dispatch_action"]] if inc.get("top_dispatch_action") else []
+        )
+        writer.writerow(
+            {
+                "incident_id": inc.get("id", ""),
+                "run_id": inc.get("run_id", ""),
+                "data_classification": inc.get("data_classification", "AI_PIPELINE_ASSESSMENT"),
+                "title": inc.get("title", ""),
+                "hazard_type": inc.get("hazard_type", ""),
+                "severity": inc.get("severity", ""),
+                "priority_score": inc.get("priority_score", ""),
+                "triage_tier": inc.get("triage_tier", ""),
+                "zone_selected": inc.get("zone_selected", inc.get("region", "")),
+                "coordinate_source": inc.get("coordinate_source", ""),
+                "latitude": coords.get("lat", ""),
+                "longitude": coords.get("lon", ""),
+                "total_detections": inc.get("total_detections", 0),
+                "object_counts": json.dumps(inc.get("object_counts") or {}),
+                "dispatch_recommendations": " | ".join(dispatch),
+                "source_file": inc.get("source_file", ""),
+                "source_type": inc.get("source_type", ""),
+                "created_at_utc": inc.get("created_at_utc", ""),
+            }
+        )
+
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="geores_incidents.csv"',
+        },
+    )
+
+
+@app.get("/api/export/geojson")
+def export_incidents_geojson():
+    """Export all analyzed 5-agent pipeline incidents as a GeoJSON FeatureCollection."""
+    pipeline_incidents = load_stored_incidents()
+    features: list[dict[str, Any]] = []
+
+    for inc in pipeline_incidents:
+        coords = inc.get("coordinates") or {}
+        lat = coords.get("lat")
+        lon = coords.get("lon")
+        geometry = (
+            {
+                "type": "Point",
+                "coordinates": [float(lon), float(lat)],
+            }
+            if lat is not None and lon is not None
+            else None
+        )
+        dispatch = inc.get("dispatch_recommendations") or (
+            [inc["top_dispatch_action"]] if inc.get("top_dispatch_action") else []
+        )
+        features.append(
+            {
+                "type": "Feature",
+                "id": inc.get("id"),
+                "geometry": geometry,
+                "properties": {
+                    "incident_id": inc.get("id"),
+                    "run_id": inc.get("run_id"),
+                    "data_classification": inc.get("data_classification"),
+                    "title": inc.get("title"),
+                    "hazard_type": inc.get("hazard_type"),
+                    "severity": inc.get("severity"),
+                    "priority_score": inc.get("priority_score"),
+                    "triage_tier": inc.get("triage_tier"),
+                    "zone_selected": inc.get("zone_selected", inc.get("region")),
+                    "coordinate_source": inc.get("coordinate_source"),
+                    "coordinate_system": "WGS84",
+                    "total_detections": inc.get("total_detections", 0),
+                    "object_counts": inc.get("object_counts") or {},
+                    "dispatch_recommendations": dispatch,
+                    "source_file": inc.get("source_file"),
+                    "source_type": inc.get("source_type"),
+                    "created_at_utc": inc.get("created_at_utc"),
+                },
+            }
+        )
+
+    payload = {
+        "type": "FeatureCollection",
+        "name": "GeoRes_Chennai_Incidents",
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "total_features": len(features),
+        "features": features,
+    }
+    return JSONResponse(
+        content=payload,
+        media_type="application/geo+json",
+        headers={
+            "Content-Disposition": 'attachment; filename="geores_incidents.geojson"',
+        },
+    )
+
+
 @app.get("/api/detections")
 def list_detection_records():
     """Return stored YOLO detection records from the current server session."""
@@ -322,11 +488,19 @@ def list_detection_records():
 def dashboard_overview():
     """
     Dashboard overview payload.
-    All sample metrics and scenarios are explicitly marked as DEMONSTRATION data.
-    AI status reflects both Gemini visual interpretation and YOLO detection pipelines.
+    Combines real 5-agent pipeline runs (AI_PIPELINE_ASSESSMENT) with clearly labelled
+    DEMONSTRATION scenarios and reflects real backend Gemini + YOLO + Pipeline state.
     """
     gemini_ready = is_gemini_configured()
     yolo_info = get_yolo_status()
+    pipeline_incidents = load_stored_incidents()
+    combined_incidents = pipeline_incidents + DEMONSTRATION_INCIDENTS
+
+    peak_priority = max(
+        (int(item.get("priority_score", 0)) for item in pipeline_incidents),
+        default=None,
+    )
+
     return {
         "product": "GeoRes",
         "subtitle": "Geospatial Intelligence & Disaster Response",
@@ -339,17 +513,28 @@ def dashboard_overview():
             "units": UnitsConfig().model_dump(),
         },
         "data_notice": {
-            "demonstration_data": "Sample metrics and scenarios shown below are DEMONSTRATION data for initial UI setup.",
-            "live_data": "No live official alerts or emergency facility feeds are connected yet.",
-            "historical_data": "Historical IMD/NRSC flood archive dataset is not yet loaded.",
+            "demonstration_data": "Sample metrics and scenarios labelled DEMONSTRATION are static reference data.",
+            "pipeline_data": "Incidents labelled AI_PIPELINE_ASSESSMENT come from your real 5-agent uploads.",
+            "live_data": "Official IMD, TNSDMA, NDMA, INCOIS, and ISRO/NRSC feeds are not connected yet.",
         },
         "statistics": {
-            "data_classification": "DEMONSTRATION",
+            "data_classification": "MIXED_RUNTIME_AND_DEMO",
             "items": [
                 {
+                    "id": "pipeline-runs",
+                    "label": "5-Agent Analyzed Runs",
+                    "value": str(len(pipeline_incidents)),
+                    "detail": (
+                        f"Peak Triage Score: {peak_priority}/100"
+                        if peak_priority is not None
+                        else "Upload media to run pipeline"
+                    ),
+                    "classification": "AI_PIPELINE_ASSESSMENT",
+                },
+                {
                     "id": "demo-scenarios",
-                    "label": "Active Demo Scenarios",
-                    "value": "4",
+                    "label": "Chennai Demo Scenarios",
+                    "value": str(len(DEMONSTRATION_INCIDENTS)),
                     "detail": "Urban Flood, Cyclone, Rainfall",
                     "classification": "DEMONSTRATION",
                 },
@@ -361,13 +546,6 @@ def dashboard_overview():
                     "classification": "DEMONSTRATION",
                 },
                 {
-                    "id": "peak-inundation",
-                    "label": "Sample Surge / Depth",
-                    "value": "1.40 m",
-                    "detail": "Simulated Coastal Scenario",
-                    "classification": "DEMONSTRATION",
-                },
-                {
                     "id": "ambient-temp",
                     "label": "Reference Temp",
                     "value": "27.0 °C",
@@ -376,13 +554,13 @@ def dashboard_overview():
                 },
             ],
         },
-        "incidents": DEMONSTRATION_INCIDENTS,
+        "incidents": combined_incidents,
         "agency_integrations": INDIAN_AGENCY_INTEGRATIONS,
         "ai_analysis_status": {
             "engine_state": (
-                f"Ready ({MODEL_NAME} + {yolo_info['weights_file']})"
+                f"5-Agent Ready ({MODEL_NAME} + {yolo_info['weights_file']})"
                 if gemini_ready
-                else f"YOLO Ready / Gemini Key Missing ({yolo_info['weights_file']})"
+                else f"YOLO + Agents Ready / Gemini Key Missing ({yolo_info['weights_file']})"
             ),
             "pipeline_ready": gemini_ready,
             "model": MODEL_NAME,
@@ -390,11 +568,13 @@ def dashboard_overview():
             "yolo_status": yolo_info,
             "imagery_queue_count": len(list(UPLOAD_DIR.glob("*"))),
             "total_detection_records": len(DETECTION_RECORDS),
+            "total_pipeline_runs": len(pipeline_incidents),
             "latest_analysis": LATEST_ANALYSIS_SUMMARY,
             "latest_detection": LATEST_DETECTION_SUMMARY,
+            "latest_pipeline": LATEST_PIPELINE_SUMMARY,
             "note": (
-                "Stage 3 active: YOLO runs local pretrained object detection (images & videos) "
-                "strictly separated from Gemini's AI_IMAGE_INTERPRETATION summary."
+                "Stage 4 active: 5-agent sequential orchestration combines YOLO26 detections, "
+                "Gemini interpretation, Chennai basin context, triage scoring, and response planning."
             ),
         },
     }
@@ -416,8 +596,8 @@ async def upload_imagery(file: UploadFile = File(...)):
         "analysis_status": "STORED_METADATA_EXTRACTED",
         "ai_result": None,
         "message": (
-            "Image stored and metadata extracted. Call /api/imagery/analyze or "
-            "/api/imagery/detect to run analysis."
+            "Image stored and metadata extracted. Call /api/imagery/analyze, "
+            "/api/imagery/detect, or /api/pipeline/run."
         ),
         "received_at_utc": datetime.now(timezone.utc).isoformat(),
     }
@@ -482,10 +662,7 @@ async def analyze_imagery(file: UploadFile = File(...)):
 @app.post("/api/imagery/detect")
 async def detect_imagery(file: UploadFile = File(...)):
     """
-    Stage 3 Pretrained YOLO Object Detection & Video Frame Processing:
-    - Accepts images (JPEG, PNG, WebP, TIFF) and short UAV/drone videos (MP4, AVI, MOV).
-    - Samples videos at 1 frame/sec (capped at 12 frames) using OpenCV.
-    - Returns structured detection records, device, inference time (ms), and annotated media URL.
+    Stage 3 Pretrained YOLO Object Detection & Video Frame Processing.
     """
     global LATEST_DETECTION_SUMMARY
 
@@ -575,3 +752,132 @@ async def detect_imagery(file: UploadFile = File(...)):
         "detected_at_utc": detected_at,
         **detection_result,
     }
+
+
+@app.post("/api/pipeline/run")
+async def run_pipeline_endpoint(
+    file: UploadFile | None = File(None),
+    zone: str | None = Form(None),
+    existing_upload_id: str | None = Form(None),
+    existing_detection_json: str | None = Form(None),
+    existing_analysis_json: str | None = Form(None),
+):
+    """
+    Stage 4 Five-Agent Disaster Intelligence Orchestration:
+    Runs Agents 1 -> 5 sequentially on an uploaded image/video (or an existing
+    upload_id / pre-computed Stage 2-3 payloads) and stores the resulting incident.
+    """
+    global LATEST_PIPELINE_SUMMARY, LATEST_DETECTION_SUMMARY, LATEST_ANALYSIS_SUMMARY
+
+    if file is not None:
+        safe_name = Path(file.filename or "media.bin").name
+        kind = _classify_upload_kind(safe_name, file.content_type)
+        content = await file.read()
+        size_bytes = len(content)
+        if size_bytes == 0:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+        max_bytes = MAX_IMAGE_BYTES if kind == "image" else MAX_VIDEO_BYTES
+        if size_bytes > max_bytes:
+            limit_mb = max_bytes // (1024 * 1024)
+            raise HTTPException(
+                status_code=413,
+                detail=f"Uploaded {kind} exceeds the {limit_mb} MB size limit.",
+            )
+
+        stored_name = f"{uuid4().hex[:10]}_{safe_name}"
+        target_path = UPLOAD_DIR / stored_name
+        target_path.write_bytes(content)
+        mime_type = file.content_type or ("image/jpeg" if kind == "image" else "video/mp4")
+    elif existing_upload_id:
+        safe_stored = Path(existing_upload_id).name
+        target_path = UPLOAD_DIR / safe_stored
+        if not target_path.exists():
+            raise HTTPException(
+                status_code=404,
+                detail=f"Previously uploaded file '{safe_stored}' was not found.",
+            )
+        safe_name = safe_stored.split("_", 1)[1] if "_" in safe_stored else safe_stored
+        kind = _classify_upload_kind(safe_name, None)
+        content = target_path.read_bytes()
+        mime_type = "image/jpeg" if kind == "image" else "video/mp4"
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Please upload an image or video file to run the 5-agent pipeline.",
+        )
+
+    parsed_det = None
+    parsed_gemini = None
+    if existing_detection_json:
+        try:
+            parsed_det = json.loads(existing_detection_json)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid existing_detection_json: {exc}") from exc
+    if existing_analysis_json:
+        try:
+            parsed_gemini = json.loads(existing_analysis_json)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid existing_analysis_json: {exc}") from exc
+
+    try:
+        pipeline_result = await asyncio.to_thread(
+            run_five_agent_pipeline,
+            file_path=target_path,
+            file_bytes=content,
+            filename=safe_name,
+            source_type=kind,
+            mime_type=mime_type,
+            zone=zone,
+            existing_detection=parsed_det,
+            existing_gemini=parsed_gemini,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"5-agent pipeline orchestration failed: {exc}",
+        ) from exc
+
+    if parsed_det is None and pipeline_result.detection_payload.get("detections"):
+        DETECTION_RECORDS.extend(pipeline_result.detection_payload["detections"])
+        if len(DETECTION_RECORDS) > 500:
+            del DETECTION_RECORDS[: len(DETECTION_RECORDS) - 500]
+
+    LATEST_PIPELINE_SUMMARY = {
+        "run_id": pipeline_result.run_id,
+        "incident_id": pipeline_result.incident_id,
+        "source_file": pipeline_result.source_file,
+        "zone_selected": pipeline_result.zone_selected,
+        "priority_score": pipeline_result.priority_score,
+        "triage_tier": pipeline_result.triage_tier,
+        "severity": pipeline_result.severity,
+        "total_execution_time_ms": pipeline_result.total_execution_time_ms,
+        "created_at_utc": pipeline_result.created_at_utc,
+    }
+
+    return pipeline_result.model_dump()
+
+
+# --- Single-Container Production SPA Static Serving ---
+if FRONTEND_DIST_DIR.exists():
+    assets_dir = FRONTEND_DIST_DIR / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str):
+        """Serve built React assets or index.html fallback for non-API routes."""
+        if full_path == "api" or full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API route not found.")
+
+        candidate = (FRONTEND_DIST_DIR / full_path).resolve()
+        if (
+            full_path
+            and candidate.is_file()
+            and str(candidate).startswith(str(FRONTEND_DIST_DIR.resolve()))
+        ):
+            return FileResponse(candidate)
+
+        return FileResponse(FRONTEND_DIST_DIR / "index.html")

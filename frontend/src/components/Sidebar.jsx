@@ -1,6 +1,7 @@
 import {
   Activity,
   AlertTriangle,
+  Bot,
   Building2,
   Compass,
   ImageUp,
@@ -12,6 +13,7 @@ import {
 
 const NAV_ITEMS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'pipeline', label: '5-Agent Pipeline', icon: Bot },
   { id: 'incidents', label: 'Incidents & Scenarios', icon: AlertTriangle },
   { id: 'map', label: 'Geospatial Map', icon: Compass },
   { id: 'imagery', label: 'Imagery & AI Pipeline', icon: ImageUp },

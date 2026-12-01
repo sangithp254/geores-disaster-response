@@ -1,0 +1,27 @@
+# Python virtual environment, caches, and runtime data
+backend/.venv/
+backend/__pycache__/
+backend/app/__pycache__/
+**/__pycache__/
+*.py[cod]
+backend/data/
+backend/uploads/
+backend/media/
+backend/models/
+
+# Node / frontend build artifacts (rebuilt cleanly inside Docker stage 1)
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Git and secrets
+.git/
+.gitignore
+.env
+.env.*
+backend/.env
+backend/.env.*
+
+# OS & editor junk
+.DS_Store
+Thumbs.db

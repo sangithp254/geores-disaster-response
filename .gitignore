@@ -3,6 +3,7 @@ backend/.venv/
 backend/uploads/
 backend/media/
 backend/models/
+backend/data/
 __pycache__/
 *.py[cod]
 

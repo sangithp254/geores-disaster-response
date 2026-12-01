@@ -2,7 +2,6 @@ import { useRef, useState } from 'react'
 import {
   AlertCircle,
   Box,
-  CheckCircle2,
   Compass,
   Cpu,
   Download,
@@ -10,6 +9,8 @@ import {
   Film,
   Info,
   Loader2,
+  MapPin,
+  Play,
   ShieldAlert,
   Sparkles,
   Timer,
@@ -24,6 +25,14 @@ const SEVERITY_BADGE = {
   'None / Unclear': 'border-slate-500/40 bg-slate-500/15 text-slate-300',
 }
 
+const DEFAULT_ZONES = [
+  'Adyar River Basin',
+  'Velachery / Perungudi Low-Lying Corridor',
+  'Ennore / Thiruvottiyur Creek',
+  'Ambattur / Avadi Upper Catchment',
+  'Marina / Cooum Coastal Strip',
+]
+
 const VIDEO_EXTS = ['.mp4', '.avi', '.mov']
 
 function isVideoFile(file) {
@@ -32,7 +41,13 @@ function isVideoFile(file) {
   return file.type.startsWith('video/') || VIDEO_EXTS.some((ext) => name.endsWith(ext))
 }
 
-export default function ImageUploadSection({ onAnalysisComplete }) {
+export default function ImageUploadSection({
+  zones = [],
+  selectedZone = DEFAULT_ZONES[0],
+  onSelectZone,
+  onAnalysisComplete,
+  onPipelineComplete,
+}) {
   const fileInputRef = useRef(null)
   const [selectedFile, setSelectedFile] = useState(null)
   const [previewUrl, setPreviewUrl] = useState(null)
@@ -46,6 +61,8 @@ export default function ImageUploadSection({ onAnalysisComplete }) {
   const [geminiResult, setGeminiResult] = useState(null)
   const [geminiError, setGeminiError] = useState(null)
   const [errorMsg, setErrorMsg] = useState(null)
+
+  const zoneOptions = zones.length > 0 ? zones.map((z) => z.zone_name) : DEFAULT_ZONES
 
   const handleFilePick = (file) => {
     if (!file) return
@@ -135,6 +152,55 @@ export default function ImageUploadSection({ onAnalysisComplete }) {
     }
   }
 
+  const handleRunFiveAgentPipeline = async () => {
+    if (!selectedFile) return
+    setProcessing(true)
+    setErrorMsg(null)
+    setGeminiError(null)
+    setStatusLabel('Orchestrating 5-Agent Disaster Intelligence Pipeline...')
+
+    try {
+      const formData = new FormData()
+      formData.append('zone', selectedZone)
+
+      if (detectionResult?.upload_id) {
+        formData.append('existing_upload_id', detectionResult.upload_id)
+        formData.append('existing_detection_json', JSON.stringify(detectionResult))
+        if (geminiResult) {
+          formData.append('existing_analysis_json', JSON.stringify(geminiResult))
+        }
+      } else {
+        formData.append('file', selectedFile)
+      }
+
+      const res = await fetch('/api/pipeline/run', {
+        method: 'POST',
+        body: formData,
+      })
+      const pipelineJson = await res.json()
+      if (!res.ok) {
+        throw new Error(pipelineJson.detail || '5-Agent pipeline failed')
+      }
+
+      if (pipelineJson.detection_payload) {
+        setDetectionResult(pipelineJson.detection_payload)
+        setActiveFrameIdx(0)
+      }
+      if (pipelineJson.gemini_payload) {
+        setGeminiResult(pipelineJson.gemini_payload)
+      }
+
+      if (onPipelineComplete) {
+        onPipelineComplete(pipelineJson)
+      }
+    } catch (err) {
+      setErrorMsg(err.message || '5-Agent orchestration failed.')
+    } finally {
+      setProcessing(false)
+      setStatusLabel('')
+    }
+  }
+
   const annotatedFrames = detectionResult?.annotated_frames || []
   const currentFrame = annotatedFrames[activeFrameIdx] || annotatedFrames[0]
   const detections = detectionResult?.detections || []
@@ -158,8 +224,31 @@ export default function ImageUploadSection({ onAnalysisComplete }) {
 
         <span className="inline-flex items-center gap-1 rounded border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[11px] font-medium text-cyan-300">
           <Box className="h-3 w-3" />
-          YOLO + Gemini Pipeline
+          YOLO + Gemini + 5 Agents
         </span>
+      </div>
+
+      {/* Chennai Zone Selector */}
+      <div className="mt-4 rounded-lg border border-slate-800 bg-[#081022] p-3">
+        <label
+          htmlFor="chennai-zone-select"
+          className="flex items-center gap-1.5 text-[11px] font-semibold text-cyan-300 uppercase"
+        >
+          <MapPin className="h-3.5 w-3.5 text-orange-400" />
+          Chennai Corridor / Zone Context (Fallback if No EXIF GPS)
+        </label>
+        <select
+          id="chennai-zone-select"
+          value={selectedZone}
+          onChange={(e) => onSelectZone && onSelectZone(e.target.value)}
+          className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0b152c] px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
+        >
+          {zoneOptions.map((zoneName) => (
+            <option key={zoneName} value={zoneName}>
+              {zoneName}
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* Drop / Click Zone */}
@@ -198,7 +287,7 @@ export default function ImageUploadSection({ onAnalysisComplete }) {
           Click to choose an image or short video, or drag &amp; drop here
         </p>
         <p className="mt-1 text-xs text-slate-400">
-          Videos sample 1 frame/sec (max 12 frames) for fast pretrained YOLO detection
+          Videos sample 1 frame/sec (max 12 frames) &bull; Images extract EXIF GPS if available
         </p>
       </div>
 
@@ -231,24 +320,36 @@ export default function ImageUploadSection({ onAnalysisComplete }) {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleProcessMedia}
-              disabled={processing}
-              className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {processing ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  {statusLabel || 'Processing...'}
-                </>
-              ) : (
-                <>
-                  <Box className="h-3.5 w-3.5" />
-                  {selectedIsVideo ? 'Detect Video Frames (YOLO)' : 'Detect & Analyze Image'}
-                </>
-              )}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleProcessMedia}
+                disabled={processing}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-[#0b152c] px-3 py-2 text-xs font-semibold text-cyan-300 transition-colors hover:bg-cyan-500/15 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Box className="h-3.5 w-3.5" />
+                {selectedIsVideo ? 'YOLO Frames Only' : 'YOLO + Gemini Only'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleRunFiveAgentPipeline}
+                disabled={processing}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-cyan-500 to-orange-400 px-3.5 py-2 text-xs font-bold text-slate-950 transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {processing ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    {statusLabel || 'Running...'}
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5" />
+                    Run Full 5-Agent Pipeline
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
           {!selectedIsVideo && (
@@ -260,7 +361,7 @@ export default function ImageUploadSection({ onAnalysisComplete }) {
                 className="h-3.5 w-3.5 accent-cyan-400"
               />
               <span>
-                Also run Gemini visual assessment (displayed separately from YOLO bounding boxes)
+                Include Gemini Visual Assessment when running standalone &ldquo;YOLO + Gemini Only&rdquo;
               </span>
             </label>
           )}
@@ -272,7 +373,7 @@ export default function ImageUploadSection({ onAnalysisComplete }) {
         <div className="mt-4 flex items-start gap-2 rounded-lg border border-orange-500/40 bg-orange-500/10 p-3.5 text-xs text-orange-200">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-orange-400" />
           <div>
-            <p className="font-semibold text-orange-300">Detection Error</p>
+            <p className="font-semibold text-orange-300">Processing Error</p>
             <p className="mt-0.5">{errorMsg}</p>
           </div>
         </div>
@@ -297,7 +398,6 @@ export default function ImageUploadSection({ onAnalysisComplete }) {
             </div>
           </div>
 
-          {/* Model & Latency Metrics */}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="rounded-lg border border-slate-800 bg-[#0b152c] p-2.5">
               <p className="text-[10px] text-slate-400 uppercase">Detections</p>
@@ -331,7 +431,6 @@ export default function ImageUploadSection({ onAnalysisComplete }) {
             </div>
           </div>
 
-          {/* Annotated Media Output */}
           {currentFrame?.image_url && (
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -355,11 +454,10 @@ export default function ImageUploadSection({ onAnalysisComplete }) {
                 <img
                   src={currentFrame.image_url}
                   alt="YOLO annotated detection output"
-                  className="max-h-80 w-full object-contain"
+                  className="max-h-72 w-full object-contain"
                 />
               </div>
 
-              {/* Sampled Video Frame Selector */}
               {annotatedFrames.length > 1 && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {annotatedFrames.map((frm, idx) => (
@@ -381,13 +479,12 @@ export default function ImageUploadSection({ onAnalysisComplete }) {
             </div>
           )}
 
-          {/* Detected Objects Table */}
           <div>
             <p className="mb-2 text-[11px] font-semibold text-slate-300 uppercase">
               Detected Objects Table ({detections.length})
             </p>
             {detections.length > 0 ? (
-              <div className="max-h-60 overflow-auto rounded-lg border border-slate-800">
+              <div className="max-h-56 overflow-auto rounded-lg border border-slate-800">
                 <table className="w-full border-collapse text-left text-[11px]">
                   <thead className="sticky top-0 bg-[#0b152c] text-slate-400">
                     <tr>
@@ -434,7 +531,6 @@ export default function ImageUploadSection({ onAnalysisComplete }) {
         </div>
       )}
 
-      {/* Non-fatal Gemini Warning if YOLO succeeded but Gemini failed */}
       {geminiError && (
         <div className="mt-4 flex items-start gap-2 rounded-lg border border-orange-500/40 bg-orange-500/10 p-3 text-xs text-orange-200">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-orange-400" />

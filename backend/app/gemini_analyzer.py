@@ -106,11 +106,19 @@ def is_gemini_configured() -> bool:
 
 
 def _is_transient_capacity_error(exc: Exception) -> bool:
-    """Return True when Gemini responds with temporary 503/429 capacity limits."""
+    """Return True when Gemini responds with temporary 503/429 or timeout limits."""
     text = str(exc).lower()
     return any(
         token in text
-        for token in ("503", "service_unavailable", "high demand", "429", "resource_exhausted")
+        for token in (
+            "503",
+            "service_unavailable",
+            "high demand",
+            "429",
+            "resource_exhausted",
+            "timed out",
+            "timeout",
+        )
     )
 
 
@@ -130,7 +138,7 @@ def analyze_disaster_image(image_bytes: bytes, mime_type: str) -> dict:
     client = genai.Client(
         api_key=api_key,
         http_options=types.HttpOptions(
-            timeout=30000,
+            timeout=15000,
             retry_options=types.HttpRetryOptions(attempts=1),
         ),
     )

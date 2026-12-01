@@ -1,0 +1,1 @@
+"""GeoRes FastAPI application package."""

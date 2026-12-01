@@ -1,0 +1,18 @@
+# Python
+backend/.venv/
+backend/uploads/
+backend/media/
+backend/models/
+__pycache__/
+*.py[cod]
+
+# Node / Vite
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Environment & OS
+.env
+.env.*
+.DS_Store
+Thumbs.db

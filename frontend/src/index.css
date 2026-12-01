@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+@theme {
+  --color-navy-950: #050b16;
+  --color-navy-900: #0a1224;
+  --color-navy-800: #111d38;
+  --color-navy-700: #1b2c4f;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #050b16;
+    color: #e2e8f0;
+    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+}
+
+/* Subtle tactical grid pattern for the command centre map placeholder */
+.bg-tactical-grid {
+  background-image:
+    linear-gradient(to right, rgba(34, 211, 238, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(34, 211, 238, 0.08) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
